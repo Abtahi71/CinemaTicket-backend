@@ -1,7 +1,7 @@
 import { prisma } from '../../lib/prisma'
 import AppError from '../../errorHelpers/AppError'
 
-const HOLD_DURATION_MINUTES = 5
+const HOLD_DURATION_MINUTES = Number(process.env.SEAT_HOLD_TTL_MINUTES || '5')
 
 interface HoldSeatsParams {
   userId: string
@@ -113,8 +113,8 @@ export const confirmBooking = async ({ bookingId }: ConfirmBookingParams) => {
       throw new AppError(404, 'Booking not found')
     }
 
-    if (booking.status !== 'HELD') {
-      throw new AppError(409, 'Only held bookings can be confirmed')
+    if (!['HELD', 'AWAITING_PAYMENT'].includes(booking.status)) {
+      throw new AppError(409, 'Only held or awaiting payment bookings can be confirmed')
     }
 
     if (booking.expiresAt && booking.expiresAt < new Date()) {
