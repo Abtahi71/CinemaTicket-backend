@@ -9,10 +9,50 @@ interface HoldSeatsParams {
   seatIds: string[]
 }
 
+export const releaseExpiredSeats = async (showtimeId?: string) => {
+  const now = new Date()
+
+  const seatWhere: Record<string, unknown> = {
+    status: 'HELD',
+    holdExpiresAt: { lt: now },
+  }
+  if (showtimeId) {
+    seatWhere.showtimeId = showtimeId
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.showSeat.updateMany({
+      where: seatWhere,
+      data: {
+        status: 'AVAILABLE',
+        bookingId: null,
+        holdExpiresAt: null,
+      },
+    })
+
+    const bookingWhere: Record<string, unknown> = {
+      status: 'HELD',
+      expiresAt: { lt: now },
+    }
+    if (showtimeId) {
+      bookingWhere.showtimeId = showtimeId
+    }
+
+    await tx.booking.updateMany({
+      where: bookingWhere,
+      data: {
+        status: 'EXPIRED',
+      },
+    })
+  })
+}
+
 export const holdSeats = async ({ userId, showtimeId, seatIds }: HoldSeatsParams) => {
   if (!userId || !showtimeId || !Array.isArray(seatIds) || seatIds.length === 0) {
     throw new AppError(400, 'Invalid hold request payload')
   }
+
+  await releaseExpiredSeats(showtimeId)
 
   const holdExpiresAt = new Date(Date.now() + HOLD_DURATION_MINUTES * 60 * 1000)
 

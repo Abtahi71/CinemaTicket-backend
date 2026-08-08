@@ -12,11 +12,29 @@ interface CreatePaymentParams {
   currency: string
   callbackUrl: string
   idempotencyKey?: string
+  mockMode?: string
+  mockForce?: string
 }
 
 interface RefundPaymentParams {
   paymentId: string
   idempotencyKey?: string
+  mockMode?: string
+  mockForce?: string
+}
+
+interface OtpSendParams {
+  phone: string
+  ref: string
+  callbackUrl: string
+  idempotencyKey?: string
+  mockMode?: string
+  mockForce?: string
+}
+
+interface OtpVerifyParams {
+  ref: string
+  code: string
 }
 
 interface GatewayPaymentCallbackPayload {
@@ -57,6 +75,8 @@ export const createPayment = async ({
   currency,
   callbackUrl,
   idempotencyKey,
+  mockMode,
+  mockForce,
 }: CreatePaymentParams) => {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
@@ -71,12 +91,27 @@ export const createPayment = async ({
     throw new AppError(409, 'Booking is not eligible for payment')
   }
 
+  if (booking.payment && ['PENDING', 'SUCCEEDED'].includes(booking.payment.status)) {
+    return {
+      payment: booking.payment,
+      gatewayResponse: {
+        payment_id: booking.payment.gatewayPaymentId,
+        status: booking.payment.status,
+        duplicate: true,
+      },
+    }
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  }
+  if (mockMode) headers['X-Mock-Mode'] = mockMode
+  if (mockForce) headers['X-Mock-Force'] = mockForce
+
   const response = await fetch(`${GATEWAY_URL}/charge`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    },
+    headers,
     body: JSON.stringify({
       amount,
       currency,
@@ -120,7 +155,7 @@ export const createPayment = async ({
   }
 }
 
-export const refundPayment = async ({ paymentId, idempotencyKey }: RefundPaymentParams) => {
+export const refundPayment = async ({ paymentId, idempotencyKey, mockMode, mockForce }: RefundPaymentParams) => {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
     include: { booking: true },
@@ -134,12 +169,16 @@ export const refundPayment = async ({ paymentId, idempotencyKey }: RefundPayment
     throw new AppError(409, 'Only succeeded payments can be refunded')
   }
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  }
+  if (mockMode) headers['X-Mock-Mode'] = mockMode
+  if (mockForce) headers['X-Mock-Force'] = mockForce
+
   const response = await fetch(`${GATEWAY_URL}/refund`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    },
+    headers,
     body: JSON.stringify({ payment_id: payment.gatewayPaymentId }),
   })
 
@@ -149,6 +188,45 @@ export const refundPayment = async ({ paymentId, idempotencyKey }: RefundPayment
   }
 
   return { payment, gatewayResponse: await response.json() }
+}
+
+export const sendOtp = async ({ phone, ref, callbackUrl, idempotencyKey, mockMode, mockForce }: OtpSendParams) => {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  }
+  if (mockMode) headers['X-Mock-Mode'] = mockMode
+  if (mockForce) headers['X-Mock-Force'] = mockForce
+
+  const response = await fetch(`${GATEWAY_URL}/otp/send`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ phone, ref, callback_url: callbackUrl }),
+  })
+
+  if (response.status !== 202) {
+    const body = await response.text()
+    throw new AppError(response.status, `Gateway OTP send failed: ${body}`)
+  }
+
+  return { gatewayResponse: await response.json() }
+}
+
+export const verifyOtp = async ({ ref, code }: OtpVerifyParams) => {
+  const response = await fetch(`${GATEWAY_URL}/otp/verify`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ ref, code }),
+  })
+
+  if (response.status !== 200) {
+    const body = await response.text()
+    throw new AppError(response.status, `Gateway OTP verify failed: ${body}`)
+  }
+
+  return await response.json()
 }
 
 const releaseBookingHeldSeats = async (tx: any, bookingId: string) => {
