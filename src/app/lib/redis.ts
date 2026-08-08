@@ -11,7 +11,7 @@ export class RedisService{
         const redisUrl = process.env.REDIS_URL
         this.client = createClient({url:redisUrl})
 
-        this.client.on("error",(err)=>{
+        this.client.on("error",(err: unknown)=>{
             console.error(err)
             this.isConnected=false
         })
